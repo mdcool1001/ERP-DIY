@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "v1.8.1"
+const appVersion = "v1.9.0"
 
 // ---------- 日期/月份输入归一化 ----------
 // 接受 20261015、2026-10-15、2026/10/15、2026.10.15，统一成 2026-10-15
@@ -672,7 +672,7 @@ func apiAdd(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "入库请填生产日期", 400)
 			return
 		}
-		rec := Record{ID: db.NextID, Date: in.Date, Type: "入库", PartNo: prod.PartNo, Product: prod.Name, ProdDate: in.ProdDate, Boxes: in.Boxes, Time: in.Time, IsExtra: extra, OrderNo: in.OrderNo, Pallets: 0, Note: in.Note}
+		rec := Record{ID: db.NextID, Date: in.Date, Type: "入库", PartNo: prod.PartNo, Product: prod.Name, ProdDate: in.ProdDate, Boxes: in.Boxes, Time: in.Time, IsExtra: extra, OrderNo: in.OrderNo, Pallets: in.Pallets, Note: in.Note}
 		db.NextID++
 		derive(&rec)
 		db.Records = append(db.Records, rec)
@@ -898,11 +898,7 @@ func apiUpdate(w http.ResponseWriter, r *http.Request) {
 	rec.Time = in.Time
 	rec.IsExtra = extra
 	rec.OrderNo = in.OrderNo
-	if in.Type == "出库" {
-		rec.Pallets = in.Pallets
-	} else {
-		rec.Pallets = 0
-	}
+	rec.Pallets = in.Pallets
 	rec.Note = in.Note
 	derive(rec)
 	if err := save(); err != nil {
@@ -1217,7 +1213,7 @@ func apiRecordsXLSX(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, rec := range recs {
 		pallets := ""
-		if rec.Type == "出库" {
+		if rec.Pallets > 0 {
 			pallets = strconv.Itoa(rec.Pallets)
 		}
 		rows = append(rows, []xcell{xc(rec.Date), xc(rec.Type), xc(rec.PartNo), xc(rec.Product), xc(rec.ProdDate), xn(strconv.Itoa(rec.Boxes)), xn(strconv.Itoa(rec.Barrels)), xn(strconv.FormatFloat(rec.Weight, 'f', 3, 64)), xmoney(rec.Fee), xc(rec.OrderNo), xc(pallets), xc(rec.Note)})
@@ -1428,13 +1424,13 @@ func main() {
 
 const pageHTML = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>锋驰出入库管理系统</title>
+<title>出入库管理系统</title>
 <style>
 body{font-family:"Microsoft YaHei",sans-serif;font-size:18px;margin:0;background:#f4f6f8;color:#222}
 header{background:#1565c0;color:#fff;padding:14px 22px}
 header h1{margin:0;font-size:26px} header p{margin:6px 0 0;font-size:19px;opacity:.92}
 .tabs{display:flex;gap:8px;padding:12px 22px 0}
-.tabs button{font-size:18px;padding:10px 22px;border:1px solid #ccc;border-bottom:none;background:#e0e0e0;cursor:pointer;border-radius:8px 8px 0 0}
+.tabs button{font-size:18px;padding:10px 22px;border:1px solid #9e9e9e;border-bottom:none;background:#bdbdbd;color:#333;cursor:pointer;border-radius:8px 8px 0 0}
 .tabs button.on{background:#fff;font-weight:bold;color:#1565c0}
 section{display:none;background:#fff;margin:0 22px 22px;padding:18px;border:1px solid #ccc;border-radius:0 8px 8px 8px}
 section.on{display:block}
@@ -1456,7 +1452,7 @@ button.del{background:#c62828} button.sec{background:#616161}
 .small{font-size:15px;color:#555}
 .out{color:#c62828;font-weight:bold} .in{color:#1565c0;font-weight:bold}
 </style></head><body>
-<header style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><h1>锋驰出入库管理系统 <span style="font-size:15px;opacity:.9">版本 __APP_VERSION__</span></h1><p>客户：锋驰 ｜ 丰田机油</p></div><button onclick="exitSystem()" style="background:#c62828;flex-shrink:0;font-size:18px;padding:12px 22px">退出系统</button></header>
+<header style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><h1>出入库管理系统 <span style="font-size:15px;opacity:.9">版本 __APP_VERSION__</span></h1><p>客户：锋驰 ｜ 丰田机油</p></div><button onclick="exitSystem()" style="background:#c62828;flex-shrink:0;font-size:18px;padding:12px 22px">退出系统</button></header>
 <div class="tabs">
 <button id="tab1" class="on" onclick="showTab(1)">出入库流水</button>
 <button id="tab2" onclick="showTab(2)">库存 FIFO</button>
@@ -1469,20 +1465,20 @@ button.del{background:#c62828} button.sec{background:#616161}
 <div>
 <label>日期 <input type="text" id="f_date" placeholder="2026-10-15，可直接输 20261015" maxlength="10" oninput="autoDate(this)" style="width:190px"></label>
 <label>类型 <select id="f_type" onchange="typeChange()"><option>入库</option><option>出库</option></select></label>
-<label>零件号 <select id="f_part" onchange="syncPart()"></select></label>
+<label>零件号 <span style="position:relative;display:inline-block"><input type="text" id="f_part" placeholder="输入零件号或名称关键字筛选" oninput="filterPart()" onfocus="filterPart()" onblur="hidePartDrop()" onchange="syncPart()" autocomplete="off" style="width:230px"><span id="partDrop" style="display:none;position:absolute;left:0;top:100%;z-index:50;background:#fff;border:1px solid #999;border-radius:6px;max-height:220px;overflow:auto;min-width:360px;box-shadow:0 4px 12px rgba(0,0,0,.2)"></span></span></label>
 <label>物料名称 <select id="f_product" onchange="syncProduct()"></select></label>
 <label>生产日期 <input type="text" id="f_prod" placeholder="2026-05-29，可直接输 20260529" maxlength="10" oninput="autoDate(this)" style="width:190px"></label>
 <label>箱数 <input type="number" id="f_boxes" min="1" style="width:110px"></label>
 <label>时间（可选） <input type="time" id="f_time"></label>
 <label>单号 <input type="text" id="f_order" style="width:150px"></label>
-<label id="lbl_pallet">托盘数（出库） <input type="number" id="f_pallets" min="0" value="0" style="width:90px"></label>
+<label id="lbl_pallet">托盘数 <input type="number" id="f_pallets" min="0" value="0" style="width:90px"></label>
 <label><input type="checkbox" id="f_extra"> 周日/节假日/17:30后按1.5倍</label>
 </div>
 <div><label>备注 <input type="text" id="f_note" style="width:420px"></label>
 <button id="saveBtn" onclick="previewRecord()">预览并保存</button> <span id="editHint" style="display:none;color:#c62828;font-weight:bold"></span> <button id="cancelEditBtn" class="sec" style="display:none" onclick="cancelEdit()">取消修改</button>
 <span class="small">点「预览并保存」会先弹出预览，核对无误再点，防止误点；取消会回到表单，填的内容都在。</span>
 <button class="sec" onclick="fifoPreview()">出库前先看 FIFO 预览</button>
-<span class="small">出库时生产日期留空 = 按生产日期从早到晚自动拆分；填了生产日期 = 只从那个生产日期出。零件号和物料名称选一个，另一个自动带出来。</span></div>
+<span class="small">出库时生产日期留空 = 按生产日期从早到晚自动拆分；填了生产日期 = 只从那个生产日期出。零件号可以打字筛选（输号码或名称关键字都行），点一下就选上；物料名称选了也会带出零件号。托盘数出入库都能填，托盘费只算出库。</span></div>
 <div id="fifoBox" class="note" style="margin-top:10px;display:none"></div>
 <h2>出入库流水</h2>
 <div id="sumLine" style="font-size:18px"></div>
@@ -1494,6 +1490,15 @@ button.del{background:#c62828} button.sec{background:#616161}
 <label>到 <input type="text" id="exp_to" value="2026-09-30" placeholder="20260930" maxlength="10" oninput="autoDate(this)" style="width:130px"></label>
 <button class="sec" onclick="exportRangeXLSX()">导出区间 Excel</button>
 <button class="sec" onclick="exportCSV()">导出全部 CSV</button>
+<button onclick="toggleFilter()">筛选</button><span id="filterInfo" class="small"></span>
+</div>
+<div id="filterBox" style="display:none;margin:10px 0;padding:12px;border:1px solid #1565c0;border-radius:8px;background:#e3f2fd">
+<div style="margin-bottom:8px"><label>条件之间 <select id="filterLogic"><option value="and">与：同时满足全部条件</option><option value="or">或：满足任一条件</option></select></label>
+<button onclick="addCond()">＋ 增加条件</button>
+<button onclick="applyFilter()">应用筛选</button>
+<button class="sec" onclick="clearFilter()">清除筛选</button>
+<span class="small">日期、生产日期输 2026-09-01（或 20260901）；类型输 入库 或 出库；其余输关键字。筛选只影响下面列表的显示，导出还是按月/区间出。</span></div>
+<div id="condList"></div>
 </div>
 <table><thead><tr><th>日期</th><th>类型</th><th>零件号</th><th>物料名称</th><th>生产日期</th><th>箱数</th><th>桶数</th><th>重量/吨</th><th>装卸费/元</th><th>单号</th><th>托盘数</th><th>备注</th><th></th></tr></thead><tbody id="ledger"></tbody></table>
 <div style="margin-top:10px;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><label>每页显示 <select id="pageSize" onchange="changePageSize()"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select> 条</label><span id="pageInfo2" class="small"></span><button class="sec" onclick="prevPage()">上一页</button><button class="sec" onclick="nextPage()">下一页</button></div>
@@ -1554,7 +1559,7 @@ button.del{background:#c62828} button.sec{background:#616161}
 <div class="note" style="margin-top:12px">计费规则：装卸费 = 重量 × 费率；周日、节假日、17:30 以后按倍数算；周六按原表口径算工作日，不加倍。改费率后全表费用自动重算。</div>
 </section>
 
-<div style="text-align:center;color:#888;font-size:14px;padding:0 0 18px">锋驰出入库管理系统 __APP_VERSION__ ｜ 数据：exe 旁边的 data.json ｜ <span id="backupInfo"></span> ｜ GitHub：<a href="https://github.com/mdcool1001" target="_blank" rel="noopener" style="color:#1565c0">mdcool1001</a></div>
+<div style="text-align:center;color:#888;font-size:14px;padding:0 0 18px"><a href="https://github.com/mdcool1001/ERP-DIY" target="_blank" rel="noopener" style="color:#1565c0">出入库管理系统</a> __APP_VERSION__ ｜ 数据：exe 旁边的 data.json ｜ <span id="backupInfo"></span></div>
 <div class="modalOverlay" id="modalOverlay"><div class="modalBox"><h3 id="modalTitle"></h3><div id="modalContent"></div><div class="modalBtns"><button class="sec" onclick="closeModal()">取消</button><button id="modalConfirmBtn" onclick="modalConfirm()">确认</button></div></div></div>
 <script>
 var DATA=null;
@@ -1566,13 +1571,28 @@ function autoDate(el){var d=el.value.replace(/\D/g,'').slice(0,8); var o=d; if(d
 function normMonth(s){s=(s||'').trim(); var d=s.replace(/\D/g,''); if(d.length===6){var m=parseInt(d.slice(4),10); if(m<1||m>12) return ''; return d.slice(0,4)+'-'+d.slice(4);} var mm=s.match(/^(\d{4})[-/.](\d{1,2})$/); if(mm){var m2=parseInt(mm[2],10); if(m2<1||m2>12) return ''; return mm[1]+'-'+String(m2).padStart(2,'0');} return '';}
 function normDate(s){s=(s||'').trim(); var d=s.replace(/\D/g,''); if(d.length===8){var v=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6); var dt=new Date(v); if(isNaN(dt)||dt.getFullYear()!=parseInt(d.slice(0,4),10)) return ''; return v;} if(d.length===6){return d.slice(0,4)+'-'+d.slice(4)+'-01';} var p=s.replace(/[/.]/g,'-').split('-'); if(p.length===3){var v2=p[0]+'-'+p[1].padStart(2,'0')+'-'+p[2].padStart(2,'0'); return isNaN(new Date(v2))?'':v2;} return '';}
 function showTab(n){for(var i=1;i<=4;i++){document.getElementById('sec'+i).className=(i===n?'on':'');document.getElementById('tab'+i).className=(i===n?'on':'');}}
-function typeChange(){var t=document.getElementById('f_type').value;document.getElementById('lbl_pallet').style.display=(t==='出库'?'':'none');}
+function typeChange(){document.getElementById('lbl_pallet').style.display='';}
+function partMatches(q){q=(q||'').trim().toLowerCase(); if(!q) return DATA.products.slice(); return DATA.products.filter(function(p){return p.partNo.toLowerCase().indexOf(q)>=0||p.name.toLowerCase().indexOf(q)>=0;});}
+function filterPart(){
+ var q=document.getElementById('f_part').value;
+ var list=partMatches(q);
+ var box=document.getElementById('partDrop');
+ if(!list.length){box.style.display='none'; box.innerHTML=''; return;}
+ box.innerHTML=list.map(function(p){return '<div data-pn="'+p.partNo+'" data-nm="'+esc(p.name)+'" onmousedown="pickPart(this)" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid #eee">'+p.partNo+' ｜ '+esc(p.name)+'</div>';}).join('');
+ box.style.display='block';
+}
+function pickPart(el){
+ document.getElementById('f_part').value=el.getAttribute('data-pn');
+ document.getElementById('f_product').value=el.getAttribute('data-nm');
+ document.getElementById('partDrop').style.display='none';
+}
+function hidePartDrop(){setTimeout(function(){var b=document.getElementById('partDrop'); if(b) b.style.display='none';},200);}
 function fmt(n,d){return Number(n).toFixed(d===undefined?2:d);}
 function load(){fetch('/api/data').then(function(r){return r.json();}).then(function(d){DATA=d;render();});}
 function render(){
  var sel=document.getElementById('f_product');var cur=sel.value;sel.innerHTML='';
- var selp=document.getElementById('f_part');var curp=selp.value;selp.innerHTML='';
- DATA.products.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.textContent=p.name;sel.appendChild(o);var o2=document.createElement('option');o2.value=p.partNo;o2.textContent=p.partNo;selp.appendChild(o2);});
+ var selp=document.getElementById('f_part');var curp=selp.value;
+ DATA.products.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.textContent=p.name;sel.appendChild(o);});
  if(cur) sel.value=cur; if(curp) selp.value=curp; syncPart();
  document.getElementById('s_rate').value=DATA.settings.rate;
  document.getElementById('s_mult').value=DATA.settings.multiplier;
@@ -1581,7 +1601,7 @@ function render(){
  var sb=document.getElementById('s_backup'); if(sb) sb.value=DATA.settings.backupDir||'';
  var bi=document.getElementById('backupInfo'); if(bi) bi.textContent=DATA.lastBackup?('今日已备份：'+DATA.lastBackup):('备份文件夹：'+(DATA.backupDir||''));
  sortedRows=DATA.records.slice().sort(function(a,b){if(a.date!==b.date) return a.date>b.date?-1:1; return b.id-a.id;});
- curPage=1;
+ curPage=1; viewRows=null; var fi0=document.getElementById('filterInfo'); if(fi0) fi0.textContent='';
  renderLedger();
  var t=DATA.totals;
  document.getElementById('sumLine').innerHTML='累计：入库 '+t.inBoxes+' 箱 / '+t.inBarrels+' 桶 ｜ 出库 '+t.outBoxes+' 箱 / '+t.outBarrels+' 桶 ｜ 结存 '+t.balBoxes+' 箱 / '+t.balBarrels+' 桶';
@@ -1603,11 +1623,11 @@ function showModal(title,html,confirmLabel,fn){document.getElementById('modalTit
 function closeModal(){document.getElementById('modalOverlay').classList.remove('on');pendingConfirm=null;}
 function modalConfirm(){if(!pendingConfirm) return;var fn=pendingConfirm;var b=document.getElementById('modalConfirmBtn');b.disabled=true;b.textContent='保存中…';fn();}
 function renderLedger(){
- var total=sortedRows.length; var pages=Math.max(1,Math.ceil(total/pageSize)); if(curPage>pages) curPage=pages; if(curPage<1) curPage=1;
- var start=(curPage-1)*pageSize; var pageRows=sortedRows.slice(start,start+pageSize);
+ var rows=currentRows(); var total=rows.length; var pages=Math.max(1,Math.ceil(total/pageSize)); if(curPage>pages) curPage=pages; if(curPage<1) curPage=1;
+ var start=(curPage-1)*pageSize; var pageRows=rows.slice(start,start+pageSize);
  var h='';
  pageRows.forEach(function(r){
-  h+='<tr><td>'+r.date+'</td><td class="'+(r.type==='出库'?'out':'in')+'">'+r.type+'</td><td>'+(r.partNo||'')+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.boxes+'</td><td>'+r.barrels+'</td><td>'+fmt(r.weight,3)+'</td><td>'+fmt(r.fee)+'</td><td>'+(r.orderNo||'')+'</td><td>'+(r.type==='出库'?r.pallets:'')+'</td><td>'+(r.note||'')+'</td><td><button class="del" onclick="delRec('+r.id+')">删除</button> <button onclick="editRec('+r.id+')">修改</button></td></tr>';
+  h+='<tr><td>'+r.date+'</td><td class="'+(r.type==='出库'?'out':'in')+'">'+r.type+'</td><td>'+(r.partNo||'')+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.boxes+'</td><td>'+r.barrels+'</td><td>'+fmt(r.weight,3)+'</td><td>'+fmt(r.fee)+'</td><td>'+(r.orderNo||'')+'</td><td>'+(r.pallets?r.pallets:'')+'</td><td>'+(r.note||'')+'</td><td><button class="del" onclick="delRec('+r.id+')">删除</button> <button onclick="editRec('+r.id+')">修改</button></td></tr>';
  });
  document.getElementById('ledger').innerHTML=h;
  var info='第 '+curPage+' / '+pages+' 页，共 '+total+' 条';
@@ -1616,7 +1636,61 @@ function renderLedger(){
 }
 function changePageSize(){pageSize=parseInt(document.getElementById('pageSize').value,10)||20; curPage=1; renderLedger();}
 function prevPage(){if(curPage>1){curPage--; renderLedger();}}
-function nextPage(){var pages=Math.max(1,Math.ceil(sortedRows.length/pageSize)); if(curPage<pages){curPage++; renderLedger();}}
+function nextPage(){var pages=Math.max(1,Math.ceil(currentRows().length/pageSize)); if(curPage<pages){curPage++; renderLedger();}}
+var viewRows=null;
+function currentRows(){return viewRows||sortedRows;}
+function toggleFilter(){var b=document.getElementById('filterBox'); b.style.display=(b.style.display==='none'?'block':'none'); if(b.style.display==='block'&&!document.querySelectorAll('#condList .condRow').length) addCond();}
+function addCond(){
+ var div=document.createElement('div'); div.className='condRow'; div.style.margin='6px 0';
+ div.innerHTML='<select class="f-field" onchange="fieldChanged(this)"><option value="date">日期</option><option value="type">类型</option><option value="partNo">零件号</option><option value="product">物料名称</option><option value="prodDate">生产日期</option><option value="orderNo">单号</option><option value="note">备注</option></select> '
+ +'<select class="f-op"><option value="gt">大于</option><option value="lt">小于</option><option value="ge">大于等于</option><option value="le">小于等于</option><option value="contains">包含</option><option value="notcontains">不包含</option></select> '
+ +'<span class="f-valwrap"><input type="text" class="f-val" style="width:220px" placeholder="值"></span> '
+ +'<button class="sec" onclick="this.parentNode.remove()">删除</button>';
+ document.getElementById('condList').appendChild(div);
+}
+function fieldChanged(sel){
+ var wrap=sel.parentNode.querySelector('.f-valwrap');
+ if(sel.value==='type'){wrap.innerHTML='<select class="f-val"><option>入库</option><option>出库</option></select>';}
+ else if(sel.value==='date'||sel.value==='prodDate'){wrap.innerHTML='<input type="text" class="f-val" style="width:220px" placeholder="如 2026-09-01 或 20260901" oninput="autoDate(this)">';}
+ else{wrap.innerHTML='<input type="text" class="f-val" style="width:220px" placeholder="值">';}
+}
+function readConds(){
+ var conds=[];
+ document.querySelectorAll('#condList .condRow').forEach(function(row){
+  var v=row.querySelector('.f-val').value.trim();
+  if(v==='') return;
+  conds.push({f:row.querySelector('.f-field').value,op:row.querySelector('.f-op').value,v:v});
+ });
+ return conds;
+}
+function matchCond(r,c){
+ var val='';
+ if(c.f==='date') val=r.date; else if(c.f==='type') val=r.type; else if(c.f==='partNo') val=r.partNo||''; else if(c.f==='product') val=r.product; else if(c.f==='prodDate') val=r.prodDate; else if(c.f==='orderNo') val=r.orderNo||''; else if(c.f==='note') val=r.note||'';
+ var v=c.v;
+ if(c.f==='date'||c.f==='prodDate'){var nv=normDate(v); if(nv) v=nv;}
+ if(c.op==='contains') return val.indexOf(v)>=0;
+ if(c.op==='notcontains') return val.indexOf(v)<0;
+ if(c.op==='gt') return val>v;
+ if(c.op==='lt') return val<v;
+ if(c.op==='ge') return val>=v;
+ if(c.op==='le') return val<=v;
+ return true;
+}
+function applyFilter(){
+ var conds=readConds();
+ if(!conds.length){alert('先加一个条件再筛选');return;}
+ var logic=document.getElementById('filterLogic').value;
+ viewRows=sortedRows.filter(function(r){
+  if(logic==='and') return conds.every(function(c){return matchCond(r,c);});
+  return conds.some(function(c){return matchCond(r,c);});
+ });
+ curPage=1; renderLedger();
+ var fi=document.getElementById('filterInfo'); if(fi) fi.textContent='筛选中：'+viewRows.length+' 条（共 '+sortedRows.length+' 条），点“筛选”改条件或“清除筛选”恢复。';
+}
+function clearFilter(){
+ viewRows=null; curPage=1; renderLedger();
+ var fi=document.getElementById('filterInfo'); if(fi) fi.textContent='';
+}
 function exportMonthXLSX(){var m=normMonth(document.getElementById('exp_month').value); if(!m){alert('月份输 202610 或 2026-10 都行，月份要在 01-12 之间');return;} document.getElementById('exp_month').value=m; window.location='/api/records/xlsx?month='+m;}
 function exportRangeXLSX(){var f=normDate(document.getElementById('exp_from').value); var t=normDate(document.getElementById('exp_to').value); if(!f||!t){alert('区间日期输 20260901 或 2026-09-01 都行');return;} document.getElementById('exp_from').value=f; document.getElementById('exp_to').value=t; window.location='/api/records/xlsx?from='+f+'&to='+t;}
 function exportMonthlyXLSX(){window.location='/api/monthly/xlsx?from='+lastMonthly.from+'&to='+lastMonthly.to;}
@@ -1634,13 +1708,13 @@ function collectRecordBody(){return {date:normDate(document.getElementById('f_da
 function previewRecord(){
 var body=collectRecordBody();
 fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});} return r.json();}).then(function(p){
-var rows=[['日期',esc(p.date)],['类型',esc(p.type)],['单号',esc(p.orderNo||'（无）')],['零件号',esc(p.partNo)],['物料名称',esc(p.product)],['生产日期',esc(p.prodDate||'（留空，按先进先出自动拆分）')],['箱数',p.boxes+' 箱'],['桶数（自动）',p.barrels+' 桶'],['重量（自动）',fmt(p.weight,3)+' 吨'],['是否加倍',p.isExtra?'是（1.5倍）':'否'],['装卸费（自动）',fmt(p.fee)+' 元'],['托盘数',p.type==='出库'?p.pallets+' 块':'—'],['托盘费',fmt(p.palletAmt)+' 元'],['时间',esc(p.time||'（未填）')],['备注',esc(p.note||'（无）')]];
+var rows=[['日期',esc(p.date)],['类型',esc(p.type)],['单号',esc(p.orderNo||'（无）')],['零件号',esc(p.partNo)],['物料名称',esc(p.product)],['生产日期',esc(p.prodDate||'（留空，按先进先出自动拆分）')],['箱数',p.boxes+' 箱'],['桶数（自动）',p.barrels+' 桶'],['重量（自动）',fmt(p.weight,3)+' 吨'],['是否加倍',p.isExtra?'是（1.5倍）':'否'],['装卸费（自动）',fmt(p.fee)+' 元'],['托盘数',(p.pallets>0?p.pallets+' 块':'—')],['托盘费',p.type==='出库'?fmt(p.palletAmt)+' 元':'—'],['时间',esc(p.time||'（未填）')],['备注',esc(p.note||'（无）')]];
 var h='';
 if(editingId){
  var old=null; DATA.records.forEach(function(x){if(x.id===editingId) old=x;});
  if(old){
   var diffs=[];
-  var cmp=[['日期',old.date,p.date],['类型',old.type,p.type],['单号',old.orderNo||'',p.orderNo||''],['零件号',old.partNo,p.partNo],['物料名称',old.product,p.product],['生产日期',old.prodDate,p.prodDate],['箱数',String(old.boxes),String(p.boxes)],['托盘数',String(old.type==='出库'?old.pallets:0),String(p.type==='出库'?p.pallets:0)],['时间',old.time||'',p.time||''],['备注',old.note||'',p.note||'']];
+  var cmp=[['日期',old.date,p.date],['类型',old.type,p.type],['单号',old.orderNo||'',p.orderNo||''],['零件号',old.partNo,p.partNo],['物料名称',old.product,p.product],['生产日期',old.prodDate,p.prodDate],['箱数',String(old.boxes),String(p.boxes)],['托盘数',String(old.pallets||0),String(p.pallets||0)],['时间',old.time||'',p.time||''],['备注',old.note||'',p.note||'']];
   cmp.forEach(function(c){if(c[1]!==c[2]) diffs.push(c);});
   if(old.isExtra!==p.isExtra) diffs.push(['是否加倍',old.isExtra?'是（1.5倍）':'否',p.isExtra?'是（1.5倍）':'否']);
   if(diffs.length){h+='<p>改动对照（原来 → 改成）：</p><table><tr><th>项目</th><th>原来</th><th>改成</th></tr>'+diffs.map(function(d){return '<tr><td>'+esc(d[0])+'</td><td>'+esc(d[1]||'（无）')+'</td><td>'+esc(d[2]||'（无）')+'</td></tr>';}).join('')+'</table>';}
@@ -1696,7 +1770,7 @@ document.getElementById('f_boxes').value='';document.getElementById('f_note').va
 function delRec(id){
 var r=null;DATA.records.forEach(function(x){if(x.id===id) r=x;});
 if(!r){alert('找不到这条记录');return;}
-var rows=[['日期',esc(r.date)],['类型',esc(r.type)],['单号',esc(r.orderNo||'（无）')],['零件号',esc(r.partNo)],['物料名称',esc(r.product)],['生产日期',esc(r.prodDate)],['箱数',r.boxes+' 箱'],['桶数',r.barrels+' 桶'],['重量',fmt(r.weight,3)+' 吨'],['装卸费',fmt(r.fee)+' 元'],['托盘数',r.type==='出库'?r.pallets+' 块':'—'],['备注',esc(r.note||'（无）')]];
+var rows=[['日期',esc(r.date)],['类型',esc(r.type)],['单号',esc(r.orderNo||'（无）')],['零件号',esc(r.partNo)],['物料名称',esc(r.product)],['生产日期',esc(r.prodDate)],['箱数',r.boxes+' 箱'],['桶数',r.barrels+' 桶'],['重量',fmt(r.weight,3)+' 吨'],['装卸费',fmt(r.fee)+' 元'],['托盘数',(r.pallets>0?r.pallets+' 块':'—')],['备注',esc(r.note||'（无）')]];
 var h='<table>'+rows.map(function(rw){return '<tr><th>'+rw[0]+'</th><td>'+rw[1]+'</td></tr>';}).join('')+'</table><p class="warn">删除后库存和先进先出会重新计算，这条记录就找不回来了。确定要删吗？</p>';
 showModal('删除记录 — 请先确认',h,'确认删除',function(){
 fetch('/api/record/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});} closeModal(); if(id===editingId) resetEditForm(); load();}).catch(function(e){var b=document.getElementById('modalConfirmBtn');b.disabled=false;b.textContent='确认删除';alert(e.message||e);});
