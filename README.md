@@ -1,6 +1,6 @@
-# 锋驰出入库管理系统（ERP-DIY）
+# 出入库管理系统（ERP-DIY）
 
-丰田机油仓库的出入库管理系统，Go 编写，单个 Windows exe，本地运行，不用联网，数据不上传。
+仓库的出入库管理系统，Go 编写，单个 Windows exe，本地运行，不用联网，数据不上传。
 
 当前版本：v1.9.0
 
@@ -21,7 +21,7 @@
 
 ## 使用
 
-双击 `锋驰出入库管理系统.exe`，浏览器自动打开 http://127.0.0.1:18766 。
+双击 `出入库管理系统.exe`，浏览器自动打开 http://127.0.0.1:18766 。
 
 数据存在 exe 旁边的 `data.json` 里，换电脑、备份时 exe 和 `data.json` 要放在一起；更新版本只替换 exe，`data.json` 和 `data.json.bak` 别删。
 
@@ -31,7 +31,7 @@
 
 ```bash
 cd src
-GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o "锋驰出入库管理系统.exe" .
+GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui" -o "出入库管理系统.exe" .
 ```
 
 源码只有一个文件：`src/main.go`（Go 标准库，无第三方依赖），`src/go.mod`。
