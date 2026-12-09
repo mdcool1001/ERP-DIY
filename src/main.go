@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "v1.9.0"
+const appVersion = "v1.9.1"
 
 // ---------- 日期/月份输入归一化 ----------
 // 接受 20261015、2026-10-15、2026/10/15、2026.10.15，统一成 2026-10-15
@@ -1161,7 +1161,7 @@ func apiMonthlyXLSX(w http.ResponseWriter, r *http.Request) {
 	}
 	m := computeMonthly(from, to)
 	rows := [][]xcell{
-		{xtitle("锋驰月度结算")},
+		{xtitle("月度结算")},
 		{xc("结算区间：" + from + " 至 " + to)},
 		{},
 		{xh("项目"), xh("箱数"), xh("桶数"), xh("金额/元")},
@@ -1183,7 +1183,7 @@ func apiMonthlyXLSX(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, []xcell{xc(b.PartNo), xc(b.Product), xn(strconv.Itoa(b.InBoxes)), xn(strconv.Itoa(b.OutBoxes)), xmoney(b.InFee), xmoney(b.OutFee), xn(strconv.Itoa(b.Pallets))})
 		}
 	}
-	writeXLSXFile(w, "锋驰月度结算_"+from+"至"+to+".xlsx", "月度结算", rows, []float64{14, 42, 12, 12, 16, 16, 10})
+	writeXLSXFile(w, "月度结算_"+from+"至"+to+".xlsx", "月度结算", rows, []float64{14, 42, 12, 12, 16, 16, 10})
 }
 
 func apiRecordsXLSX(w http.ResponseWriter, r *http.Request) {
@@ -1206,7 +1206,7 @@ func apiRecordsXLSX(w http.ResponseWriter, r *http.Request) {
 		return recs[i].ID > recs[j].ID
 	})
 	rows := [][]xcell{
-		{xtitle("锋驰出入库流水")},
+		{xtitle("出入库流水")},
 		{xc("区间：" + from + " 至 " + to + "（倒序，最新的在上面）")},
 		{},
 		{xh("日期"), xh("类型"), xh("零件号"), xh("物料名称"), xh("生产日期"), xh("箱数"), xh("桶数"), xh("重量/吨"), xh("装卸费/元"), xh("单号"), xh("托盘数"), xh("备注")},
@@ -1218,7 +1218,7 @@ func apiRecordsXLSX(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, []xcell{xc(rec.Date), xc(rec.Type), xc(rec.PartNo), xc(rec.Product), xc(rec.ProdDate), xn(strconv.Itoa(rec.Boxes)), xn(strconv.Itoa(rec.Barrels)), xn(strconv.FormatFloat(rec.Weight, 'f', 3, 64)), xmoney(rec.Fee), xc(rec.OrderNo), xc(pallets), xc(rec.Note)})
 	}
-	writeXLSXFile(w, "锋驰出入库流水_"+from+"至"+to+".xlsx", "出入库流水", rows, []float64{12, 8, 14, 42, 12, 8, 8, 10, 11, 14, 8, 30})
+	writeXLSXFile(w, "出入库流水_"+from+"至"+to+".xlsx", "出入库流水", rows, []float64{12, 8, 14, 42, 12, 8, 8, 10, 11, 14, 8, 30})
 }
 
 func apiSettings(w http.ResponseWriter, r *http.Request) {
@@ -1333,7 +1333,7 @@ func apiInventoryXLSX(w http.ResponseWriter, r *http.Request) {
 	inv := inventory()
 	ib, ob, bb, ibar, obar, bbar := totals()
 	rows := [][]xcell{
-		{xtitle("锋驰库存 FIFO")},
+		{xtitle("库存 FIFO")},
 		{xc("按零件号 + 生产日期分组，先进先出按生产日期，没有批次号、没有入库日期；导出时间：" + time.Now().Format("2006-01-02 15:04"))},
 		{},
 		{xh("零件号"), xh("物料名称"), xh("生产日期"), xh("累计入库/箱"), xh("累计入库/桶"), xh("已出库/箱"), xh("已出库/桶"), xh("结存/箱"), xh("结存/桶"), xh("状态")},
@@ -1346,7 +1346,7 @@ func apiInventoryXLSX(w http.ResponseWriter, r *http.Request) {
 	)
 	_ = ib
 	_ = ob
-	writeXLSXFile(w, "锋驰库存FIFO_"+time.Now().Format("20060102")+".xlsx", "库存FIFO", rows, []float64{14, 42, 12, 12, 12, 11, 11, 10, 10, 10})
+	writeXLSXFile(w, "库存FIFO_"+time.Now().Format("20060102")+".xlsx", "库存FIFO", rows, []float64{14, 42, 12, 12, 12, 11, 11, 10, 10, 10})
 }
 
 func apiExit(w http.ResponseWriter, r *http.Request) {
@@ -1417,7 +1417,7 @@ func main() {
 		log.Println("启动失败，端口 18766 被占用且不是本系统：", err)
 		return
 	}
-	log.Println("锋驰出入库管理系统", appVersion, "已启动：", url, " 数据文件：", dataFile, " 备份文件夹：", backupDir())
+	log.Println("出入库管理系统", appVersion, "已启动：", url, " 数据文件：", dataFile, " 备份文件夹：", backupDir())
 	openBrowser(url)
 	log.Fatal(http.Serve(ln, mux))
 }
@@ -1452,7 +1452,7 @@ button.del{background:#c62828} button.sec{background:#616161}
 .small{font-size:15px;color:#555}
 .out{color:#c62828;font-weight:bold} .in{color:#1565c0;font-weight:bold}
 </style></head><body>
-<header style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><h1>出入库管理系统 <span style="font-size:15px;opacity:.9">版本 __APP_VERSION__</span></h1><p>客户：锋驰 ｜ 丰田机油</p></div><button onclick="exitSystem()" style="background:#c62828;flex-shrink:0;font-size:18px;padding:12px 22px">退出系统</button></header>
+<header style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><h1>出入库管理系统 <span style="font-size:15px;opacity:.9">版本 __APP_VERSION__</span></h1><p>客户：丰田机油</p></div><button onclick="exitSystem()" style="background:#c62828;flex-shrink:0;font-size:18px;padding:12px 22px">退出系统</button></header>
 <div class="tabs">
 <button id="tab1" class="on" onclick="showTab(1)">出入库流水</button>
 <button id="tab2" onclick="showTab(2)">库存 FIFO</button>
@@ -1554,7 +1554,7 @@ button.del{background:#c62828} button.sec{background:#616161}
 <div><label>备份文件夹：<input type="text" id="s_backup" style="width:420px" placeholder="留空 = exe 旁边的“备份”文件夹"></label>
 <button class="sec" onclick="backupNow()">立即备份</button>
 <span id="backupMsg" class="small"></span></div>
-<div class="small">每天第一次打开会自动备份一次 data.json 到这个文件夹，文件名是 data-2026-12-09.json 这样，当天已经备过就不再重复备。要换地方就填完整路径，比如 D:\锋驰备份，填完点下面的“保存费率”一起保存。</div>
+<div class="small">每天第一次打开会自动备份一次 data.json 到这个文件夹，文件名是 data-2026-12-09.json 这样，当天已经备过就不再重复备。要换地方就填完整路径，比如 D:\备份，填完点下面的“保存费率”一起保存。</div>
 <button onclick="saveSettings()">保存费率</button>
 <div class="note" style="margin-top:12px">计费规则：装卸费 = 重量 × 费率；周日、节假日、17:30 以后按倍数算；周六按原表口径算工作日，不加倍。改费率后全表费用自动重算。</div>
 </section>
@@ -1643,7 +1643,7 @@ function toggleFilter(){var b=document.getElementById('filterBox'); b.style.disp
 function addCond(){
  var div=document.createElement('div'); div.className='condRow'; div.style.margin='6px 0';
  div.innerHTML='<select class="f-field" onchange="fieldChanged(this)"><option value="date">日期</option><option value="type">类型</option><option value="partNo">零件号</option><option value="product">物料名称</option><option value="prodDate">生产日期</option><option value="orderNo">单号</option><option value="note">备注</option></select> '
- +'<select class="f-op"><option value="gt">大于</option><option value="lt">小于</option><option value="ge">大于等于</option><option value="le">小于等于</option><option value="contains">包含</option><option value="notcontains">不包含</option></select> '
+ +'<select class="f-op"><option value="gt">大于</option><option value="lt">小于</option><option value="ge">大于等于</option><option value="le">小于等于</option><option value="eq">等于</option><option value="contains">包含</option><option value="notcontains">不包含</option></select> '
  +'<span class="f-valwrap"><input type="text" class="f-val" style="width:220px" placeholder="值"></span> '
  +'<button class="sec" onclick="this.parentNode.remove()">删除</button>';
  document.getElementById('condList').appendChild(div);
@@ -1668,6 +1668,7 @@ function matchCond(r,c){
  if(c.f==='date') val=r.date; else if(c.f==='type') val=r.type; else if(c.f==='partNo') val=r.partNo||''; else if(c.f==='product') val=r.product; else if(c.f==='prodDate') val=r.prodDate; else if(c.f==='orderNo') val=r.orderNo||''; else if(c.f==='note') val=r.note||'';
  var v=c.v;
  if(c.f==='date'||c.f==='prodDate'){var nv=normDate(v); if(nv) v=nv;}
+ if(c.op==='eq') return val===v;
  if(c.op==='contains') return val.indexOf(v)>=0;
  if(c.op==='notcontains') return val.indexOf(v)<0;
  if(c.op==='gt') return val>v;
