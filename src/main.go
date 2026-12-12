@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "v1.10.0"
+const appVersion = "v1.10.1"
 
 // ---------- 日期/月份输入归一化 ----------
 // 接受 20261015、2026-10-15、2026/10/15、2026.10.15，统一成 2026-10-15
@@ -202,6 +202,20 @@ func resolveProduct(id string) (Product, bool) {
 	return Product{}, false
 }
 
+// 取一条记录对应的产品规格：零件号优先；只有老数据没有零件号时才按名称兜底。
+// 之前是按名称查，同名不同零件号时会互相串规格、串库存、串费用。
+func specFor(r *Record) (Product, bool) {
+	for _, p := range db.Products {
+		if p.PartNo != "" && p.PartNo == r.PartNo {
+			return p, true
+		}
+	}
+	if p, ok := productMap()[r.Product]; ok {
+		return p, true
+	}
+	return Product{}, false
+}
+
 func partNoFor(name string) string {
 	if p, ok := productMap()[name]; ok {
 		return p.PartNo
@@ -243,8 +257,7 @@ func calcExtra(date, tm string, manual bool) bool {
 }
 
 func derive(r *Record) {
-	pm := productMap()
-	if p, ok := pm[r.Product]; ok {
+	if p, ok := specFor(r); ok {
 		r.Barrels = r.Boxes * p.BarrelsPerBox
 		r.Weight = float64(r.Boxes) * p.KgPerBox / 1000.0
 		fee := r.Weight * db.Settings.Rate
@@ -501,7 +514,6 @@ func load() {
 // ---------- 库存（按物料名称+生产日期，先进先出） ----------
 
 func inventoryExcluding(excludeID int) []InvRow {
-	pm := productMap()
 	m := map[string]*InvRow{}
 	var keys []string
 	for _, r := range db.Records {
@@ -519,7 +531,7 @@ func inventoryExcluding(excludeID int) []InvRow {
 			m[key] = row
 			keys = append(keys, key)
 		}
-		p := pm[r.Product]
+		p, _ := specFor(&r)
 		if r.Type == "入库" {
 			row.InBoxes += r.Boxes
 			row.InBarrels += r.Boxes * p.BarrelsPerBox
@@ -572,14 +584,20 @@ func fifoAlloc(product string, want int) ([]Alloc, int) {
 }
 
 func fifoAllocExcluding(product string, want int, excludeID int) ([]Alloc, int) {
+	wantPN := ""
 	if p, ok := resolveProduct(product); ok {
 		product = p.Name
+		wantPN = p.PartNo
 	}
 	inv := inventoryExcluding(excludeID)
 	var allocs []Alloc
 	remain := want
 	for _, row := range inv {
-		if row.Product != product || row.BalBoxes <= 0 {
+		if wantPN != "" {
+			if row.PartNo != wantPN || row.BalBoxes <= 0 {
+				continue
+			}
+		} else if row.Product != product || row.BalBoxes <= 0 {
 			continue
 		}
 		take := row.BalBoxes
@@ -601,8 +619,8 @@ func fifoAllocExcluding(product string, want int, excludeID int) ([]Alloc, int) 
 
 func totals() (inBoxes, outBoxes, balBoxes, inBarrels, outBarrels, balBarrels int) {
 	for _, r := range db.Records {
-		pm := productMap()
-		b := r.Boxes * pm[r.Product].BarrelsPerBox
+		p, _ := specFor(&r)
+		b := r.Boxes * p.BarrelsPerBox
 		if r.Type == "入库" {
 			inBoxes += r.Boxes
 			inBarrels += b
@@ -683,7 +701,7 @@ func apiAdd(w http.ResponseWriter, r *http.Request) {
 		if in.ProdDate != "" {
 			avail := 0
 			for _, row := range inventory() {
-				if row.Product == prod.Name && row.ProdDate == in.ProdDate {
+				if row.PartNo == prod.PartNo && row.ProdDate == in.ProdDate {
 					avail = row.BalBoxes
 				}
 			}
@@ -696,7 +714,7 @@ func apiAdd(w http.ResponseWriter, r *http.Request) {
 			derive(&rec)
 			db.Records = append(db.Records, rec)
 		} else {
-			allocs, avail := fifoAlloc(prod.Name, in.Boxes)
+			allocs, avail := fifoAlloc(prod.PartNo, in.Boxes)
 			if avail < in.Boxes {
 				http.Error(w, fmt.Sprintf("库存不够：%s（%s）一共只剩 %d 箱，要出 %d 箱，差 %d 箱", prod.Name, prod.PartNo, avail, in.Boxes, in.Boxes-avail), 400)
 				return
@@ -797,7 +815,7 @@ func apiPreview(w http.ResponseWriter, r *http.Request) {
 			resp["available"] = avail
 			resp["short"] = short
 		} else {
-			allocs, avail := fifoAllocExcluding(prod.Name, in.Boxes, in.ExcludeID)
+			allocs, avail := fifoAllocExcluding(prod.PartNo, in.Boxes, in.ExcludeID)
 			balMap := map[string]int{}
 			for _, row := range inventoryExcluding(in.ExcludeID) {
 				if row.Product == prod.Name {
@@ -1613,7 +1631,7 @@ function filterPart(){
 }
 function pickPart(el){
  document.getElementById('f_part').value=el.getAttribute('data-pn');
- document.getElementById('f_product').value=el.getAttribute('data-nm');
+ document.getElementById('f_product').value=el.getAttribute('data-pn');
  document.getElementById('partDrop').style.display='none';
 }
 function hidePartDrop(){setTimeout(function(){var b=document.getElementById('partDrop'); if(b) b.style.display='none';},200);}
@@ -1622,7 +1640,7 @@ function load(){fetch('/api/data').then(function(r){return r.json();}).then(func
 function render(){
  var sel=document.getElementById('f_product');var cur=sel.value;sel.innerHTML='';
  var selp=document.getElementById('f_part');var curp=selp.value;
- DATA.products.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.textContent=p.name;sel.appendChild(o);});
+ DATA.products.forEach(function(p){var o=document.createElement('option');o.value=p.partNo;o.textContent=p.name+'（'+p.partNo+'）';sel.appendChild(o);});
  if(cur) sel.value=cur; if(curp) selp.value=curp; syncPart();
  document.getElementById('s_rate').value=DATA.settings.rate;
  document.getElementById('s_mult').value=DATA.settings.multiplier;
@@ -1735,7 +1753,7 @@ function backupNow(){
 var m=document.getElementById('backupMsg'); if(m) m.textContent='备份中…';
 fetch('/api/backup',{method:'POST'}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});} return r.json();}).then(function(d){if(m) m.textContent='已备份到：'+d.file; load();}).catch(function(e){if(m) m.textContent='备份失败：'+(e.message||e); alert(e.message||e);});
 }
-function collectRecordBody(){return {date:normDate(document.getElementById('f_date').value),type:document.getElementById('f_type').value,partNo:document.getElementById('f_part').value,product:document.getElementById('f_product').value,prodDate:normDate(document.getElementById('f_prod').value),boxes:parseInt(document.getElementById('f_boxes').value||'0'),time:document.getElementById('f_time').value,isExtra:document.getElementById('f_extra').checked,orderNo:document.getElementById('f_order').value,pallets:parseInt(document.getElementById('f_pallets').value||'0'),note:document.getElementById('f_note').value,excludeId:editingId};}
+function collectRecordBody(){var pn=document.getElementById('f_part').value;var nm='';DATA.products.forEach(function(x){if(x.partNo===pn) nm=x.name;});return {date:normDate(document.getElementById('f_date').value),type:document.getElementById('f_type').value,partNo:pn,product:nm,prodDate:normDate(document.getElementById('f_prod').value),boxes:parseInt(document.getElementById('f_boxes').value||'0'),time:document.getElementById('f_time').value,isExtra:document.getElementById('f_extra').checked,orderNo:document.getElementById('f_order').value,pallets:parseInt(document.getElementById('f_pallets').value||'0'),note:document.getElementById('f_note').value,excludeId:editingId};}
 function previewRecord(){
 var body=collectRecordBody();
 fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});} return r.json();}).then(function(p){
@@ -1776,7 +1794,7 @@ editingId=id;
 document.getElementById('f_date').value=r.date;
 document.getElementById('f_type').value=r.type;
 document.getElementById('f_part').value=r.partNo;
-document.getElementById('f_product').value=r.product;
+document.getElementById('f_product').value=r.partNo;
 document.getElementById('f_prod').value=r.prodDate;
 document.getElementById('f_boxes').value=r.boxes;
 document.getElementById('f_time').value=r.time||'';
@@ -1807,8 +1825,8 @@ showModal('删除记录 — 请先确认',h,'确认删除',function(){
 fetch('/api/record/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});} closeModal(); if(id===editingId) resetEditForm(); load();}).catch(function(e){var b=document.getElementById('modalConfirmBtn');b.disabled=false;b.textContent='确认删除';alert(e.message||e);});
 });
 }
-function syncPart(){var pn=document.getElementById('f_part').value;var p=null;DATA.products.forEach(function(x){if(x.partNo===pn) p=x;});if(p) document.getElementById('f_product').value=p.name;}
-function syncProduct(){var nm=document.getElementById('f_product').value;var p=null;DATA.products.forEach(function(x){if(x.name===nm) p=x;});if(p) document.getElementById('f_part').value=p.partNo;}
+function syncPart(){var pn=document.getElementById('f_part').value;var p=null;DATA.products.forEach(function(x){if(x.partNo===pn) p=x;});if(p) document.getElementById('f_product').value=p.partNo;}
+function syncProduct(){var pn=document.getElementById('f_product').value;var p=null;DATA.products.forEach(function(x){if(x.partNo===pn) p=x;});if(p) document.getElementById('f_part').value=p.partNo;}
 function renderBatchRows(list, title){
  var box=document.getElementById('fifoBox2'); box.style.display='block';
  if(!list.length){box.innerHTML='没找到：'+esc(title)+'，请检查零件号或物料名称是不是写对了。'; return;}
@@ -1861,9 +1879,9 @@ fetch('/api/product/add',{method:'POST',headers:{'Content-Type':'application/jso
 });
 }
 function fifoPreview(){
- var p=document.getElementById('f_product').value;var b=parseInt(document.getElementById('f_boxes').value||'0');
+ var pn=document.getElementById('f_product').value;var p=pn;DATA.products.forEach(function(x){if(x.partNo===pn) p=x.name;});var b=parseInt(document.getElementById('f_boxes').value||'0');
  if(!b){alert('先填箱数');return;}
- fetch('/api/fifo?product='+encodeURIComponent(p)+'&boxes='+b).then(function(r){return r.json();}).then(function(d){
+ fetch('/api/fifo?product='+encodeURIComponent(pn)+'&boxes='+b).then(function(r){return r.json();}).then(function(d){
   var box=document.getElementById('fifoBox');box.style.display='block';
   if(d.short>0){box.innerHTML='库存不够：'+p+' 一共只剩 '+d.available+' 箱，要出 '+d.want+' 箱，差 '+d.short+' 箱。';return;}
   var s='先进先出预览：'+p+' 出 '+d.want+' 箱，将这样扣：<br>';
