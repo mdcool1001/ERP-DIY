@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "v1.9.1"
+const appVersion = "v1.10.0"
 
 // ---------- 日期/月份输入归一化 ----------
 // 接受 20261015、2026-10-15、2026/10/15、2026.10.15，统一成 2026-10-15
@@ -156,10 +156,11 @@ type Record struct {
 }
 
 type Data struct {
-	Products []Product `json:"products"`
-	Settings Settings  `json:"settings"`
-	Records  []Record  `json:"records"`
-	NextID   int       `json:"nextId"`
+	Products []Product         `json:"products"`
+	Settings Settings          `json:"settings"`
+	Records  []Record          `json:"records"`
+	InvNotes map[string]string `json:"invNotes"`
+	NextID   int               `json:"nextId"`
 }
 
 type InvRow struct {
@@ -173,6 +174,7 @@ type InvRow struct {
 	BalBoxes   int    `json:"balBoxes"`
 	BalBarrels int    `json:"balBarrels"`
 	Status     string `json:"status"`
+	Note       string `json:"note"`
 }
 
 var dataFile string
@@ -513,7 +515,7 @@ func inventoryExcluding(excludeID int) []InvRow {
 		key := pn + "|" + r.ProdDate
 		row, ok := m[key]
 		if !ok {
-			row = &InvRow{PartNo: pn, Product: r.Product, ProdDate: r.ProdDate}
+			row = &InvRow{PartNo: pn, Product: r.Product, ProdDate: r.ProdDate, Note: db.InvNotes[key]}
 			m[key] = row
 			keys = append(keys, key)
 		}
@@ -1265,7 +1267,6 @@ func apiProducts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seenPN := map[string]bool{}
-	seenName := map[string]bool{}
 	for _, p := range in {
 		p.PartNo = strings.TrimSpace(p.PartNo)
 		p.Name = strings.TrimSpace(p.Name)
@@ -1273,12 +1274,11 @@ func apiProducts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "每个产品都要填零件号、物料名称、每箱桶数、每箱重量", 400)
 			return
 		}
-		if seenPN[p.PartNo] || seenName[p.Name] {
-			http.Error(w, "零件号或物料名称重复了", 400)
+		if seenPN[p.PartNo] {
+			http.Error(w, "零件号重复了", 400)
 			return
 		}
 		seenPN[p.PartNo] = true
-		seenName[p.Name] = true
 	}
 	// 按零件号、再按物料名称匹配旧产品，改名后流水里的名称跟着改
 	for _, p := range in {
@@ -1315,12 +1315,40 @@ func apiProductAdd(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "零件号 "+p.PartNo+" 已经有了，不能重复", 400)
 			return
 		}
-		if x.Name == p.Name {
-			http.Error(w, "物料名称已经有了，不能重复", 400)
-			return
-		}
 	}
 	db.Products = append(db.Products, p)
+	if err := save(); err != nil {
+		http.Error(w, "保存失败", 500)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true})
+}
+
+func apiInventoryNote(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PartNo   string `json:"partNo"`
+		ProdDate string `json:"prodDate"`
+		Note     string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "数据格式不对", 400)
+		return
+	}
+	in.PartNo = strings.TrimSpace(in.PartNo)
+	in.ProdDate = strings.TrimSpace(in.ProdDate)
+	if in.PartNo == "" || in.ProdDate == "" {
+		http.Error(w, "零件号和生产日期不能为空", 400)
+		return
+	}
+	if db.InvNotes == nil {
+		db.InvNotes = map[string]string{}
+	}
+	key := in.PartNo + "|" + in.ProdDate
+	if strings.TrimSpace(in.Note) == "" {
+		delete(db.InvNotes, key)
+	} else {
+		db.InvNotes[key] = in.Note
+	}
 	if err := save(); err != nil {
 		http.Error(w, "保存失败", 500)
 		return
@@ -1336,17 +1364,17 @@ func apiInventoryXLSX(w http.ResponseWriter, r *http.Request) {
 		{xtitle("库存 FIFO")},
 		{xc("按零件号 + 生产日期分组，先进先出按生产日期，没有批次号、没有入库日期；导出时间：" + time.Now().Format("2006-01-02 15:04"))},
 		{},
-		{xh("零件号"), xh("物料名称"), xh("生产日期"), xh("累计入库/箱"), xh("累计入库/桶"), xh("已出库/箱"), xh("已出库/桶"), xh("结存/箱"), xh("结存/桶"), xh("状态")},
+		{xh("零件号"), xh("物料名称"), xh("生产日期"), xh("累计入库/箱"), xh("累计入库/桶"), xh("已出库/箱"), xh("已出库/桶"), xh("结存/箱"), xh("结存/桶"), xh("状态"), xh("备注")},
 	}
 	for _, row := range inv {
-		rows = append(rows, []xcell{xc(row.PartNo), xc(row.Product), xc(row.ProdDate), xn(strconv.Itoa(row.InBoxes)), xn(strconv.Itoa(row.InBarrels)), xn(strconv.Itoa(row.OutBoxes)), xn(strconv.Itoa(row.OutBarrels)), xn(strconv.Itoa(row.BalBoxes)), xn(strconv.Itoa(row.BalBarrels)), xc(row.Status)})
+		rows = append(rows, []xcell{xc(row.PartNo), xc(row.Product), xc(row.ProdDate), xn(strconv.Itoa(row.InBoxes)), xn(strconv.Itoa(row.InBarrels)), xn(strconv.Itoa(row.OutBoxes)), xn(strconv.Itoa(row.OutBarrels)), xn(strconv.Itoa(row.BalBoxes)), xn(strconv.Itoa(row.BalBarrels)), xc(row.Status), xc(row.Note)})
 	}
 	rows = append(rows,
-		[]xcell{xtot("合计"), xtot(""), xtot(""), xnTot(strconv.Itoa(ib)), xnTot(strconv.Itoa(ibar)), xnTot(strconv.Itoa(ob)), xnTot(strconv.Itoa(obar)), xnTot(strconv.Itoa(bb)), xnTot(strconv.Itoa(bbar)), xtot("")},
+		[]xcell{xtot("合计"), xtot(""), xtot(""), xnTot(strconv.Itoa(ib)), xnTot(strconv.Itoa(ibar)), xnTot(strconv.Itoa(ob)), xnTot(strconv.Itoa(obar)), xnTot(strconv.Itoa(bb)), xnTot(strconv.Itoa(bbar)), xtot(""), xtot("")},
 	)
 	_ = ib
 	_ = ob
-	writeXLSXFile(w, "库存FIFO_"+time.Now().Format("20060102")+".xlsx", "库存FIFO", rows, []float64{14, 42, 12, 12, 12, 11, 11, 10, 10, 10})
+	writeXLSXFile(w, "库存FIFO_"+time.Now().Format("20060102")+".xlsx", "库存FIFO", rows, []float64{14, 42, 12, 12, 12, 11, 11, 10, 10, 10, 30})
 }
 
 func apiExit(w http.ResponseWriter, r *http.Request) {
@@ -1399,6 +1427,7 @@ func main() {
 	mux.HandleFunc("/api/monthly/xlsx", apiMonthlyXLSX)
 	mux.HandleFunc("/api/records/xlsx", apiRecordsXLSX)
 	mux.HandleFunc("/api/inventory/xlsx", apiInventoryXLSX)
+	mux.HandleFunc("/api/inventory/note", apiInventoryNote)
 	mux.HandleFunc("/api/settings", apiSettings)
 	mux.HandleFunc("/api/exit", apiExit)
 	mux.HandleFunc("/api/backup", apiBackup)
@@ -1510,8 +1539,9 @@ button.del{background:#c62828} button.sec{background:#616161}
 <div style="margin-top:10px"><label>查某个产品的各生产日期库存：零件号或物料名称 <input type="text" id="f2_id" style="width:300px" placeholder="如 08880-83680 或 5W-40"></label><button onclick="lookupBatch()">查看库存</button><button class="sec" onclick="lookupBatchAll()">看全部</button><span class="small">一行就是一个生产日期的批次，按生产日期从早到晚排，先进先出先出最早的。</span></div>
 <div id="fifoBox2" class="note" style="margin-top:10px;display:none"></div>
 <div style="margin:10px 0"><button class="sec" onclick="exportInventoryXLSX()">导出库存 Excel</button><span class="small">按页面上的格式导出，表头浅蓝底，合计行浅黄底。</span></div>
-<table><thead><tr><th>零件号</th><th>物料名称</th><th>生产日期</th><th>累计入库/箱</th><th>累计入库/桶</th><th>已出库/箱</th><th>已出库/桶</th><th>结存/箱</th><th>结存/桶</th><th>状态</th></tr></thead><tbody id="inv"></tbody></table>
+<table><thead><tr><th>零件号</th><th>物料名称</th><th>生产日期</th><th>累计入库/箱</th><th>累计入库/桶</th><th>已出库/箱</th><th>已出库/桶</th><th>结存/箱</th><th>结存/桶</th><th>状态</th><th>备注</th></tr></thead><tbody id="inv"></tbody></table>
 <div id="invTotal" style="font-size:19px;margin-top:10px"></div>
+<div><span id="invNoteSaved" class="small"></span><span class="small">库存备注那格直接写，改完点别处就自动保存，跟着 data.json 一起存。</span></div>
 </section>
 
 <section id="sec3">
@@ -1607,7 +1637,7 @@ function render(){
  document.getElementById('sumLine').innerHTML='累计：入库 '+t.inBoxes+' 箱 / '+t.inBarrels+' 桶 ｜ 出库 '+t.outBoxes+' 箱 / '+t.outBarrels+' 桶 ｜ 结存 '+t.balBoxes+' 箱 / '+t.balBarrels+' 桶';
  var ih='';
  DATA.inventory.forEach(function(r){
-  ih+='<tr><td>'+r.partNo+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.inBoxes+'</td><td>'+r.inBarrels+'</td><td>'+r.outBoxes+'</td><td>'+r.outBarrels+'</td><td><b>'+r.balBoxes+'</b></td><td><b>'+r.balBarrels+'</b></td><td>'+r.status+'</td></tr>';
+  ih+='<tr><td>'+r.partNo+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.inBoxes+'</td><td>'+r.inBarrels+'</td><td>'+r.outBoxes+'</td><td>'+r.outBarrels+'</td><td><b>'+r.balBoxes+'</b></td><td><b>'+r.balBarrels+'</b></td><td>'+r.status+'</td><td><input type="text" value="'+esc(r.note||'')+'" data-pn="'+esc(r.partNo)+'" data-pd="'+esc(r.prodDate)+'" onchange="saveInvNote(this)" style="width:160px" placeholder="写点备注"></td></tr>';
  });
  document.getElementById('inv').innerHTML=ih;
  document.getElementById('invTotal').innerHTML='结存合计：<b>'+t.balBoxes+' 箱 / '+t.balBarrels+' 桶</b>';
@@ -1784,8 +1814,8 @@ function renderBatchRows(list, title){
  if(!list.length){box.innerHTML='没找到：'+esc(title)+'，请检查零件号或物料名称是不是写对了。'; return;}
  var totB=0, totBar=0;
  list.forEach(function(r){totB+=r.balBoxes; totBar+=r.balBarrels;});
- var h='<b>'+esc(title)+'</b>：共 '+list.length+' 个生产日期批次，结存合计 '+totB+' 箱 / '+totBar+' 桶<table><tr><th>零件号</th><th>物料名称</th><th>生产日期</th><th>累计入库/箱</th><th>已出库/箱</th><th>结存/箱</th><th>结存/桶</th><th>状态</th></tr>';
- list.forEach(function(r){h+='<tr><td>'+r.partNo+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.inBoxes+'</td><td>'+r.outBoxes+'</td><td><b>'+r.balBoxes+'</b></td><td><b>'+r.balBarrels+'</b></td><td>'+r.status+'</td></tr>';});
+ var h='<b>'+esc(title)+'</b>：共 '+list.length+' 个生产日期批次，结存合计 '+totB+' 箱 / '+totBar+' 桶<table><tr><th>零件号</th><th>物料名称</th><th>生产日期</th><th>累计入库/箱</th><th>已出库/箱</th><th>结存/箱</th><th>结存/桶</th><th>状态</th><th>备注</th></tr>';
+ list.forEach(function(r){h+='<tr><td>'+r.partNo+'</td><td>'+r.product+'</td><td>'+r.prodDate+'</td><td>'+r.inBoxes+'</td><td>'+r.outBoxes+'</td><td><b>'+r.balBoxes+'</b></td><td><b>'+r.balBarrels+'</b></td><td>'+r.status+'</td><td>'+esc(r.note||'')+'</td></tr>';});
  h+='</table>';
  box.innerHTML=h;
 }
@@ -1796,6 +1826,13 @@ function lookupBatch(){
  renderBatchRows(list, q);
 }
 function lookupBatchAll(){renderBatchRows(DATA.inventory.slice(), '全部产品');}
+function saveInvNote(el){
+ var body={partNo:el.getAttribute('data-pn'),prodDate:el.getAttribute('data-pd'),note:el.value};
+ fetch('/api/inventory/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){if(!r.ok){return r.text().then(function(t){throw new Error(t);});}
+  var row=null; DATA.inventory.forEach(function(x){if(x.partNo===body.partNo&&x.prodDate===body.prodDate) row=x;}); if(row) row.note=body.note;
+  var s=document.getElementById('invNoteSaved'); if(s) s.textContent='备注已保存 '+new Date().toLocaleTimeString();
+ }).catch(function(e){alert(e.message||e);});
+}
 function exportInventoryXLSX(){window.location='/api/inventory/xlsx';}
 function collectProducts(){
 var rows=document.querySelectorAll('#prodList input');var prods=DATA.products.map(function(p){return {partNo:p.partNo,name:p.name,barrelsPerBox:p.barrelsPerBox,kgPerBox:p.kgPerBox};});
@@ -1816,7 +1853,7 @@ fetch('/api/products',{method:'POST',headers:{'Content-Type':'application/json'}
 function addProduct(){
 var p={partNo:document.getElementById('np_part').value.trim(),name:document.getElementById('np_name').value.trim(),barrelsPerBox:parseInt(document.getElementById('np_bpb').value||'0'),kgPerBox:parseFloat(document.getElementById('np_kg').value||'0')};
 if(!p.partNo||!p.name||!(p.barrelsPerBox>0)||!(p.kgPerBox>0)){alert('新增产品要填零件号、物料名称、每箱桶数、每箱重量（都要大于0）。');return;}
-var dup=null;DATA.products.forEach(function(x){if(x.partNo===p.partNo) dup='零件号 '+p.partNo+' 已经有了';if(x.name===p.name) dup='物料名称已经有了';});
+var dup=null;DATA.products.forEach(function(x){if(x.partNo===p.partNo) dup='零件号 '+p.partNo+' 已经有了';});
 if(dup){alert(dup+'，不能重复。');return;}
 var h='<table><tr><th>零件号</th><td>'+esc(p.partNo)+'</td></tr><tr><th>物料名称</th><td>'+esc(p.name)+'</td></tr><tr><th>每箱桶数</th><td>'+p.barrelsPerBox+' 桶/箱</td></tr><tr><th>每箱重量</th><td>'+p.kgPerBox+' kg/箱</td></tr></table><p class="small">新增后立即出现在产品列表和流水的零件号下拉里，并存进 data.json。</p>';
 showModal('新增产品 — 请先确认',h,'确认新增',function(){
